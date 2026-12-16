@@ -1205,6 +1205,14 @@ class MyPlayerView @JvmOverloads constructor(
      * 务必理解现有依赖。各步骤职责见对应 handleXxx 方法。
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Fire TV NUMPAD_ENTER (160) is equivalent to OK.
+        if (event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            return dispatchKeyEvent(KeyEvent(
+                event.downTime, event.eventTime, event.action,
+                KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState,
+                event.deviceId, event.scanCode, event.flags, event.source
+            ))
+        }
         logDpadCenterDiagnostics(event)
         // 吞掉"控制器隐藏时 DOWN 已切换播放/暂停"对应的 ACTION_UP（厂商 ROM 兼容）
         if (consumeVendorOkKeyUp(event)) {

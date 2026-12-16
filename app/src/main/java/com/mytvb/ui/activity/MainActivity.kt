@@ -1041,7 +1041,7 @@ class MainActivity : BaseActivity<ActivityMainBinding>(), TabBarView.OnTabClickL
             // 不再随 version.json 下发；红果改版直接发版。见 HongguoNetProfiles 类注释。
             // 「启动检测更新」开关（issue#133，默认关）：关闭时不弹更新提醒；
             // 设置页手动「检查更新」不受此开关影响
-            if (appSettings.getCachedString("startup_update_check", "关") != "开") return
+            if (appSettings.getCachedString("startup_update_check", "开") != "开") return
             if (!ApkUpdater.isRemoteNewer(releaseInfo.versionName)) return
             if (appSettings.getCachedString(ApkUpdater.KEY_IGNORED_VERSION) == releaseInfo.versionName) return
             // fetch 期间用户可能已进设置手动检查弹窗，落弹窗前再守一次
