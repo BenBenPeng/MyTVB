@@ -44,6 +44,11 @@ replace(base+"PlayerControlButton.kt",
 replace("app/src/main/java/com/mytvb/core/common/update/ApkUpdater.kt",
         'private const val GITHUB_OWNER = "qianxuntudou-ops"',
         'private const val GITHUB_OWNER = "BenBenPeng"')
+replace("app/src/main/java/com/mytvb/ui/activity/MainActivity.kt",
+        'getCachedString("startup_update_check", "关")', 'getCachedString("startup_update_check", "开")')
+replace("app/src/main/java/com/mytvb/feature/settings/SettingsFragment.kt",
+        'stored(KEY_STARTUP_UPDATE_CHECK, R.string.startup_update_check, "关")',
+        'stored(KEY_STARTUP_UPDATE_CHECK, R.string.startup_update_check, "开")')
 replace("scripts/verify_release_assets.sh",
         'REPO="qianxuntudou-ops/MyTVB"', 'REPO="BenBenPeng/MyTVB"')
 
