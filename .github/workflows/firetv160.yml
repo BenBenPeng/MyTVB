@@ -1,0 +1,35 @@
+name: Fire TV 160 APK
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: android-actions/setup-android@v4
+      - name: Build signed test APK for ARM devices
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug -PapplicationId=com.mytvb.firetv -PdebugAbis=arm64-v8a,armeabi-v7a
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)
+          test -n "$APK"
+          mkdir -p dist
+          cp "$APK" dist/MyTVB-2.1.40-FireTV160.apk
+          SHA=$(sha256sum dist/MyTVB-2.1.40-FireTV160.apk)
+          echo "$SHA"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MyTVB-FireTV160
+          path: dist/MyTVB-2.1.40-FireTV160.apk
+      - name: Publish test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "firetv160-${GITHUB_RUN_ID}" dist/MyTVB-2.1.40-FireTV160.apk --target "$GITHUB_SHA" --title "MyTVB 2.1.40 - Fire TV key 160" --notes "Personal test build: NUMPAD_ENTER (160) is supported in player controls. ARM64 and ARMv7, debug signed, separate app ID com.mytvb.firetv. Not an upstream official release." --prerelease
