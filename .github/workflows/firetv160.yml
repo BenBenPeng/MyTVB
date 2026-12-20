@@ -146,7 +146,8 @@ jobs:
           p=pathlib.Path(os.environ["KEY_DIR"])
           data=json.loads(os.environ["SIGNING_BUNDLE"])
           (p/"key.p12").write_bytes(base64.b64decode(data["keystore"],validate=True))
-          (p/"password").write_text(data["password"]+"\n")
+          (p/"store-password").write_text(data["password"]+"\n")
+          (p/"key-password").write_text(data["password"]+"\n")
           PY
           unset SIGNING_BUNDLE
           TOOLS=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
@@ -154,7 +155,7 @@ jobs:
           TOOLS=$(dirname "$TOOLS")
           APK="dist/MyTVB-$TAG-release.apk"
           "$TOOLS/zipalign" -f -p 4 dist/unsigned.apk "$KEY_DIR/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$KEY_DIR/key.p12" --ks-key-alias mytvb --ks-pass "file:$KEY_DIR/password" --key-pass "file:$KEY_DIR/password" --out "$APK" "$KEY_DIR/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$KEY_DIR/key.p12" --ks-key-alias mytvb --ks-pass "file:$KEY_DIR/store-password" --key-pass "file:$KEY_DIR/key-password" --out "$APK" "$KEY_DIR/aligned.apk"
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > dist/signature.txt
           "$TOOLS/aapt" dump badging "$APK" > dist/badging.txt
           python3 - <<'PY'
