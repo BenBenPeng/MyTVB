@@ -604,7 +604,7 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding>(), OnBackPressedH
             SettingGroup(R.string.setting_group_about_app, listOf(
                 plain(KEY_APP_VERSION, R.string.app_version, BuildConfig.VERSION_NAME),
                 plain(KEY_CHECK_UPDATE, R.string.check_update, getString(R.string.update_click_to_check)),
-                stored(KEY_STARTUP_UPDATE_CHECK, R.string.startup_update_check, "关"),
+                stored(KEY_STARTUP_UPDATE_CHECK, R.string.startup_update_check, "开"),
                 // 更新包保存位置（issue#129）：/data 被厂商加密或余量不足的电视可改存 U 盘
                 stored(
                     KEY_UPDATE_SAVE_LOCATION,
