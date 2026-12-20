@@ -91,6 +91,9 @@ jobs:
           python3 scripts/firetv_apply_upstream.py upstream "$TAG" --out dist
           git -C upstream switch -c firetv-source
           git -C upstream add -A
+          # Make the patched source commit reproducible if publishing is retried.
+          export GIT_AUTHOR_DATE="$(git -C upstream show -s --format=%cI HEAD)"
+          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
           git -C upstream -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Fire TV 160 compatibility for $TAG"
           git -C upstream rev-parse HEAD > dist/source-sha.txt
           git -C upstream bundle create "$GITHUB_WORKSPACE/dist/source.bundle" firetv-source
