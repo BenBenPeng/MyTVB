@@ -1,35 +1,203 @@
-name: Fire TV 160 APK
+name: MyTVB weekly upstream release
 on:
+  schedule:
+    - cron: '23 15 * * 0'
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: 'Test patch and compile without signing or publishing'
+        type: boolean
+        default: false
+
+concurrency:
+  group: mytvb-firetv-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: qianxuntudou-ops/MyTVB
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_BUNDLE: ${{ secrets.MYTVB_SIGNING_BUNDLE }}
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          VERSION="${TAG#v}"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > tags.txt
+          PREVIOUS=$(python3 -c 'import sys,re; vs=[x.strip() for x in open("tags.txt") if re.fullmatch(r"v\d+\.\d+\.\d+",x.strip())]; print(max(vs,key=lambda x: tuple(map(int,x[1:].split(".")))) if vs else "")')
+          echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
+          if [ "$VALIDATE_ONLY" = true ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -Fxq "$TAG" tags.txt; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
+            grep -Fxq "MyTVB-v$VERSION-release.apk" assets.txt
+            grep -Fxq version.json assets.txt
+            echo "Already published $TAG; nothing to do."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$PREVIOUS" ]; then
+            python3 -c 'import sys; v=lambda x:tuple(map(int,x[1:].split("."))); assert v(sys.argv[1])>v(sys.argv[2]),"Upstream downgrade refused"' "$TAG" "$PREVIOUS"
+          fi
+          if [ -z "$SIGNING_BUNDLE" ]; then
+            echo "::warning::Signing secret missing. Run scripts/setup_firetv_signing.sh once on a trusted computer."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: temurin
       - uses: android-actions/setup-android@v4
-      - name: Build signed test APK for ARM devices
+      - name: Fetch only latest official release and apply tested changes
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleDebug -PapplicationId=com.mytvb.firetv -PdebugAbis=arm64-v8a,armeabi-v7a
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)
-          test -n "$APK"
+          set -euo pipefail
+          git clone --single-branch --branch "$TAG" "https://github.com/$UPSTREAM.git" upstream
           mkdir -p dist
-          cp "$APK" dist/MyTVB-2.1.40-FireTV160.apk
-          SHA=$(sha256sum dist/MyTVB-2.1.40-FireTV160.apk)
-          echo "$SHA"
+          git -C upstream rev-parse HEAD > dist/upstream-sha.txt
+          python3 scripts/firetv_apply_upstream.py upstream "$TAG" --out dist
+          git -C upstream switch -c firetv-source
+          git -C upstream add -A
+          git -C upstream -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Fire TV 160 compatibility for $TAG"
+          git -C upstream rev-parse HEAD > dist/source-sha.txt
+          git -C upstream bundle create "$GITHUB_WORKSPACE/dist/source.bundle" firetv-source
+      - name: Compile unsigned release (no signing secrets in this job)
+        run: |
+          set -euo pipefail
+          cd upstream
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease -PapplicationId=com.mytvb.firetv
+          mapfile -t APKS < <(find app/build/outputs/apk/release -type f -name '*.apk')
+          [ "${#APKS[@]}" -eq 1 ]
+          cp "${APKS[0]}" "$GITHUB_WORKSPACE/dist/unsigned.apk"
       - uses: actions/upload-artifact@v6
         with:
-          name: MyTVB-FireTV160
-          path: dist/MyTVB-2.1.40-FireTV160.apk
-      - name: Publish test release
+          name: verified-build-input
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: verified-build-input
+          path: dist
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: android-actions/setup-android@v4
+      - name: Verify metadata, sign and check APK in isolated job
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNING_BUNDLE: ${{ secrets.MYTVB_SIGNING_BUNDLE }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
-          gh release create "firetv160-${GITHUB_RUN_ID}" dist/MyTVB-2.1.40-FireTV160.apk --target "$GITHUB_SHA" --title "MyTVB 2.1.40 - Fire TV key 160" --notes "Personal test build: NUMPAD_ENTER (160) is supported in player controls. ARM64 and ARMv7, debug signed, separate app ID com.mytvb.firetv. Not an upstream official release." --prerelease
+          set -euo pipefail
+          umask 077
+          KEY_DIR=$(mktemp -d)
+          export KEY_DIR
+          trap 'rm -rf "$KEY_DIR"' EXIT
+          python3 - <<'PY'
+          import os,json,base64,pathlib
+          p=pathlib.Path(os.environ["KEY_DIR"])
+          data=json.loads(os.environ["SIGNING_BUNDLE"])
+          (p/"key.p12").write_bytes(base64.b64decode(data["keystore"],validate=True))
+          (p/"password").write_text(data["password"]+"\n")
+          PY
+          unset SIGNING_BUNDLE
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -x "$TOOLS"
+          TOOLS=$(dirname "$TOOLS")
+          APK="dist/MyTVB-$TAG-release.apk"
+          "$TOOLS/zipalign" -f -p 4 dist/unsigned.apk "$KEY_DIR/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$KEY_DIR/key.p12" --ks-key-alias mytvb --ks-pass "file:$KEY_DIR/password" --key-pass "file:$KEY_DIR/password" --out "$APK" "$KEY_DIR/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > dist/signature.txt
+          "$TOOLS/aapt" dump badging "$APK" > dist/badging.txt
+          python3 - <<'PY'
+          import json,re,pathlib,os
+          p=pathlib.Path("dist")
+          m=json.loads((p/"version.json").read_text())
+          b=(p/"badging.txt").read_text()
+          s=(p/"signature.txt").read_text()
+          pat=r"package: name='com\.mytvb\.firetv' versionCode='(\d+)' versionName='([^']+)'"
+          v=re.search(pat,b)
+          assert v and v.group(2)==m["version"]==os.environ["TAG"][1:] and int(v.group(1))==m["versionCode"],"APK package or version mismatch"
+          assert "arm64-v8a" in b and "armeabi-v7a" in b,"Missing ARM ABI"
+          assert "application-debuggable" not in b,"Release APK unexpectedly debuggable"
+          cert=re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]+)",s)
+          assert cert,"Could not verify signing certificate"
+          m["signingCertificateSha256"]=cert.group(1).lower()
+          (p/"version.json").write_text(json.dumps(m,ensure_ascii=False,indent=2)+"\n")
+          PY
+          if [ -n "$PREVIOUS" ]; then
+            gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern version.json --output "$KEY_DIR/previous.json"
+            python3 - "$KEY_DIR/previous.json" <<'PY'
+          import sys,json
+          old=json.load(open(sys.argv[1]))
+          new=json.load(open("dist/version.json"))
+          assert old["signingCertificateSha256"]==new["signingCertificateSha256"],"Signing key changed: refusing incompatible update"
+          assert new["versionCode"]>old["versionCode"],"Non-increasing versionCode"
+          PY
+          fi
+          sha256sum "$APK"
+      - name: Publish version-matched source tag and APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source fetch "$GITHUB_WORKSPACE/dist/source.bundle" refs/heads/firetv-source
+          SOURCE_SHA=$(cat dist/source-sha.txt)
+          test "$(git -C source rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          git -C source remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          git -C source push origin "$SOURCE_SHA:refs/tags/$TAG"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file dist/notes.txt "dist/MyTVB-$TAG-release.apk" dist/version.json dist/signature.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
+          grep -Fxq "MyTVB-$TAG-release.apk" assets.txt
+          grep -Fxq version.json assets.txt
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/version.json" > online.json
+          python3 -c 'import json; assert json.load(open("online.json")) == json.load(open("dist/version.json"))'
+          echo "Verified published release $TAG"
